@@ -135,6 +135,21 @@ class WindowsSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Output directory already exists"):
                 capture_windows_source(output_dir=out, zip_bytes=zip_bytes)
 
+    def test_capture_windows_source_local_mode_mock(self):
+        files_dict = {
+            "KR_Local.json": b'{"dataList": [{"id": 1, "name": "test"}]}'
+        }
+        zip_bytes = self._make_zip(files_dict)
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "scripts.windows_source.capture_local_kr_stream", return_value=zip_bytes
+        ) as mock_local:
+            out = Path(temp_dir) / "local_source"
+            prov = capture_windows_source(output_dir=out, remote_path=r"D:\steam\kr", local=True)
+            mock_local.assert_called_once()
+            self.assertEqual(prov["source_kind"], "windows_local")
+            self.assertEqual(prov["remote_host"], "local")
+            self.assertTrue((out / "KR/Local.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

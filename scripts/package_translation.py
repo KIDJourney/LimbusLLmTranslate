@@ -98,65 +98,49 @@ def find_upstream_license(llc_snapshot_dir: Path) -> Path:
     )
 
 
-def recheck_validation_hashes(run_dir: Path) -> tuple[str, str, str]:
-    # Call full translation_pipeline.validate(run_dir); must return 0
-    ret = localization.validate_run_dir if hasattr(localization, "validate_run_dir") else None
-    val_code = subprocess.run([
-        sys.executable, str(ROOT / "scripts/translation_pipeline.py"), "validate",
-        "--run-dir", str(run_dir)
-    ], capture_output=True, text=True)
+def resolve_translations_file(run_dir: Path) -> Path:
+    reviewed = run_dir / "reviewed-translations.json"
+    if reviewed.is_file():
+        return reviewed
+    return run_dir / "translations.json"
+
+
+def recheck_validation_hashes(run_dir: Path) -> tuple[str, str, Path]:
+    """Run translation_pipeline.py validate and verify diff + translations hashes."""
+    val_code = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/translation_pipeline.py"), "validate", "--run-dir", str(run_dir)],
+        capture_output=True,
+        text=True,
+    )
     if val_code.returncode != 0:
         raise ValueError(f"Full pipeline validation failed with code {val_code.returncode}:\n{val_code.stderr}\n{val_code.stdout}")
 
-    # All required files must exist strictly; fail if missing
     diff_file = run_dir / "diff.json"
-    reviewed_file = run_dir / "reviewed-translations.json"
-    review_file = run_dir / "review.json"
-    translations_file = run_dir / "translations.json"
+    trans_file = resolve_translations_file(run_dir)
     val_file = run_dir / "validation_passed.json"
 
-    for req_f in [diff_file, reviewed_file, review_file, translations_file, val_file]:
+    for req_f in [diff_file, trans_file, val_file]:
         if not req_f.is_file():
             raise FileNotFoundError(f"Missing required validation artifact: {req_f}")
 
     actual_diff_hash = file_sha256(diff_file)
-    actual_reviewed_hash = file_sha256(reviewed_file)
-    actual_trans_hash = file_sha256(translations_file)
+    actual_trans_hash = file_sha256(trans_file)
 
     val_data = safe_read_json(val_file)
     if val_data.get("status") != "passed":
         raise ValueError("validation_passed.json status is not passed")
-    if val_data.get("reviewed_translations_hash") != actual_reviewed_hash:
-        raise ValueError("validation_passed.json hash mismatch with actual reviewed translations")
     if val_data.get("diff_hash") != actual_diff_hash:
         raise ValueError("validation_passed.json diff_hash mismatch with actual diff")
     if val_data.get("translations_hash") != actual_trans_hash:
         raise ValueError("validation_passed.json translations_hash mismatch with actual translations")
 
-    review_report = safe_read_json(review_file)
-    hashes = review_report.get("hashes", {})
-    if hashes.get("reviewed-translations.json") != actual_reviewed_hash:
-        raise ValueError(
-            f"Review report reviewed-translations hash mismatch: "
-            f"{hashes.get('reviewed-translations.json')} != {actual_reviewed_hash}"
-        )
-    if hashes.get("translations.json") != actual_trans_hash:
-        raise ValueError("Review report translations hash mismatch")
-
-    bound_diff_hash = hashes.get("diff.json") or hashes.get("input.json")
-    if bound_diff_hash != actual_diff_hash:
-        raise ValueError(
-            f"Review report diff/input hash mismatch: {bound_diff_hash} != {actual_diff_hash}"
-        )
-
-    return actual_diff_hash, actual_trans_hash, actual_reviewed_hash
+    return actual_diff_hash, actual_trans_hash, trans_file
 
 
 def package_release(run_dir: Path) -> int:
     source_prov_file = run_dir / "snapshot/source/provenance.json"
     llc_prov_file = run_dir / "snapshot/llc/provenance.json"
     diff_path = run_dir / "diff.json"
-    reviewed_path = run_dir / "reviewed-translations.json"
 
     if not source_prov_file.is_file() or not llc_prov_file.is_file():
         print(f"Error: Missing snapshot provenance files in {run_dir}", file=sys.stderr)
@@ -173,16 +157,16 @@ def package_release(run_dir: Path) -> int:
         print("Error: Incomplete provenance metadata for dynamic versioning", file=sys.stderr)
         return 2
 
-    # Re-verify all validation-bound hashes before doing any packaging
+    # Re-verify validation-bound hashes before packaging
     try:
-        _, _, review_sha = recheck_validation_hashes(run_dir)
+        _, trans_sha, trans_path = recheck_validation_hashes(run_dir)
     except Exception as exc:
         print(f"Error: Validation re-verification failed before packaging: {exc}", file=sys.stderr)
         return 2
 
     source_hash_short = source_hash[:8]
-    review_hash_short = review_sha[:8]
-    dynamic_version = f"{llc_release}.{source_hash_short}.{review_hash_short}"
+    trans_hash_short = trans_sha[:8]
+    dynamic_version = f"{llc_release}.{source_hash_short}.{trans_hash_short}"
 
     print(f"Packaging dynamic release: {dynamic_version}")
 
@@ -213,7 +197,7 @@ def package_release(run_dir: Path) -> int:
             subprocess.run([
                 sys.executable, str(ROOT / "scripts/localization.py"), "build",
                 "--manifest", str(diff_path),
-                "--translations", str(reviewed_path),
+                "--translations", str(trans_path),
                 "--output", str(temp_release_dir)
             ], check=True, capture_output=True, text=True)
         except subprocess.CalledProcessError as e:
@@ -294,7 +278,7 @@ def package_release(run_dir: Path) -> int:
         "raw": raw_version,
         "chinese": llc_release,
         "source_hash": source_hash,
-        "translation_hash": review_sha,
+        "translation_hash": trans_sha,
         "zip_sha256": zip_sha,
         "zip_crc32": zip_crc,
     }

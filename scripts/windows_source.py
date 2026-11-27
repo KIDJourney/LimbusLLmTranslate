@@ -14,6 +14,7 @@ import datetime
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -21,11 +22,42 @@ import subprocess
 import tempfile
 import zipfile
 
-DEFAULT_REMOTE_PATH = r"F:\SteamLibrary\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr"
+DEFAULT_REMOTE_PATH = r"D:\steam\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr"
+COMMON_KR_PATHS = [
+    r"D:\steam\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr",
+    r"F:\SteamLibrary\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr",
+    r"C:\Program Files (x86)\Steam\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr",
+    r"D:\SteamLibrary\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr",
+    r"E:\SteamLibrary\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr",
+    r"G:\SteamLibrary\steamapps\common\Limbus Company\LimbusCompany_Data\Assets\Resources_moved\Localize\kr",
+]
 DEFAULT_SSH_HOST = "windows"
 DEFAULT_CONNECT_TIMEOUT = 15
 DEFAULT_PROCESS_TIMEOUT = 600
 MANIFEST_ENTRY_NAME = "__win_manifest__.json"
+
+
+def discover_local_kr_path() -> str:
+    """Auto-discover local Windows Limbus Company KR localization directory."""
+    env_path = os.environ.get("LIMBUS_KR_PATH")
+    if env_path and Path(env_path).is_dir():
+        return env_path
+    # Check Player.log first so the most recently launched Steam install wins
+    player_log = Path.home() / "AppData/LocalLow/ProjectMoon/LimbusCompany/Player.log"
+    if player_log.is_file():
+        try:
+            text = player_log.read_text(encoding="utf-8", errors="ignore")[:8192]
+            m = re.search(r"([A-Za-z]:[/\\][^:\r\n\"]+LimbusCompany_Data)", text)
+            if m:
+                candidate = Path(m.group(1)) / "Assets/Resources_moved/Localize/kr"
+                if candidate.is_dir():
+                    return str(candidate)
+        except OSError:
+            pass
+    for candidate in COMMON_KR_PATHS:
+        if Path(candidate).is_dir():
+            return candidate
+    return DEFAULT_REMOTE_PATH
 
 
 def safe_relative_path(rel_str: str) -> PurePosixPath:
@@ -152,6 +184,29 @@ $out.Flush()
 """
 
 
+def capture_local_kr_stream(
+    local_path: str | None = None,
+    process_timeout: int = DEFAULT_PROCESS_TIMEOUT,
+) -> bytes:
+    """Capture KR localization files directly on local Windows via PowerShell (no SSH)."""
+    target = local_path or discover_local_kr_path()
+    ps_code = build_powershell_script(target)
+    encoded_cmd = base64.b64encode(ps_code.encode("utf-16le")).decode()
+    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded_cmd]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=process_timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"Local PowerShell process timed out after {process_timeout}s") from exc
+
+    if proc.returncode != 0:
+        err_msg = proc.stderr.decode("utf-8", errors="replace")
+        raise RuntimeError(f"Local PowerShell process failed (exit code {proc.returncode}): {err_msg.strip()}")
+    if not proc.stdout:
+        err_msg = proc.stderr.decode("utf-8", errors="replace")
+        raise RuntimeError(f"No stream received from local Windows path: {err_msg.strip()}")
+    return proc.stdout
+
+
 def capture_windows_kr_stream(
     ssh_host: str = DEFAULT_SSH_HOST,
     remote_path: str = DEFAULT_REMOTE_PATH,
@@ -264,23 +319,33 @@ def extract_and_validate_archive(raw_zip_bytes: bytes) -> tuple[dict[str, tuple[
 def capture_windows_source(
     output_dir: str | Path,
     ssh_host: str = DEFAULT_SSH_HOST,
-    remote_path: str = DEFAULT_REMOTE_PATH,
+    remote_path: str | None = None,
     connect_timeout: int = DEFAULT_CONNECT_TIMEOUT,
     process_timeout: int = DEFAULT_PROCESS_TIMEOUT,
     zip_bytes: bytes | None = None,
+    local: bool | None = None,
 ) -> dict:
     out = Path(output_dir).resolve()
     if out.exists():
         raise ValueError(f"Output directory already exists: {out}")
 
+    use_local = (os.name == "nt") if local is None else local
+    resolved_path = remote_path or (discover_local_kr_path() if use_local else DEFAULT_REMOTE_PATH)
+
     captured_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if zip_bytes is None:
-        raw_stream = capture_windows_kr_stream(
-            ssh_host=ssh_host,
-            remote_path=remote_path,
-            connect_timeout=connect_timeout,
-            process_timeout=process_timeout,
-        )
+        if use_local:
+            raw_stream = capture_local_kr_stream(
+                local_path=resolved_path,
+                process_timeout=process_timeout,
+            )
+        else:
+            raw_stream = capture_windows_kr_stream(
+                ssh_host=ssh_host,
+                remote_path=resolved_path,
+                connect_timeout=connect_timeout,
+                process_timeout=process_timeout,
+            )
     else:
         raw_stream = zip_bytes
 
@@ -294,11 +359,11 @@ def capture_windows_source(
         }
 
     provenance = {
-        "source_kind": "windows_ssh",
+        "source_kind": "windows_local" if (zip_bytes is None and use_local) else "windows_ssh",
         "raw_version": f"windows-sha256:{content_hash}",
         "source_hash": content_hash,
-        "remote_host": ssh_host,
-        "remote_path": remote_path,
+        "remote_host": "local" if (zip_bytes is None and use_local) else ssh_host,
+        "remote_path": resolved_path,
         "captured_at": captured_at,
         "total_files": len(files),
         "files": manifest_files,
@@ -326,18 +391,21 @@ def capture_windows_source(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="Path to output directory (e.g. <snapshot>/source)")
-    parser.add_argument("--host", default=DEFAULT_SSH_HOST, help="SSH host alias or address")
-    parser.add_argument("--remote-path", default=DEFAULT_REMOTE_PATH, help="Path on Windows to KR folder")
+    parser.add_argument("--host", default=None, help="SSH host alias or address (forces SSH mode if provided)")
+    parser.add_argument("--remote-path", default=None, help="Path on Windows to KR folder (auto-discovered locally if omitted)")
+    parser.add_argument("--local", action="store_true", help="Read directly from local Windows filesystem without SSH")
     parser.add_argument("--timeout", type=int, default=DEFAULT_CONNECT_TIMEOUT, help="SSH connect timeout")
     parser.add_argument("--process-timeout", type=int, default=DEFAULT_PROCESS_TIMEOUT, help="Process execution timeout")
     args = parser.parse_args()
 
+    use_local = True if args.local else (False if args.host else (os.name == "nt"))
     prov = capture_windows_source(
         output_dir=args.output,
-        ssh_host=args.host,
+        ssh_host=args.host or DEFAULT_SSH_HOST,
         remote_path=args.remote_path,
         connect_timeout=args.timeout,
         process_timeout=args.process_timeout,
+        local=use_local,
     )
     summary = {
         "source_kind": prov["source_kind"],

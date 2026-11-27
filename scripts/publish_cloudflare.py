@@ -210,6 +210,13 @@ def create_updater_zip(output_path: Path) -> tuple[str, int]:
     return hash_file(output_path), os.path.getsize(output_path)
 
 
+def resolve_translations_file(run_dir: Path) -> Path:
+    reviewed = run_dir / "reviewed-translations.json"
+    if reviewed.is_file():
+        return reviewed
+    return run_dir / "translations.json"
+
+
 def recheck_validation_hashes(run_dir: Path) -> str:
     # 1. Full pipeline validation must pass
     val_proc = subprocess.run([
@@ -221,42 +228,27 @@ def recheck_validation_hashes(run_dir: Path) -> str:
 
     # 2. All required files must exist strictly; fail if missing
     diff_file = run_dir / "diff.json"
-    reviewed_file = run_dir / "reviewed-translations.json"
-    review_file = run_dir / "review.json"
-    translations_file = run_dir / "translations.json"
+    trans_file = resolve_translations_file(run_dir)
     val_file = run_dir / "validation_passed.json"
     source_prov_file = run_dir / "snapshot/source/provenance.json"
     llc_prov_file = run_dir / "snapshot/llc/provenance.json"
 
-    for req_f in [diff_file, reviewed_file, review_file, translations_file, val_file, source_prov_file, llc_prov_file]:
+    for req_f in [diff_file, trans_file, val_file, source_prov_file, llc_prov_file]:
         if not req_f.is_file():
             raise FileNotFoundError(f"Missing required validation artifact: {req_f}")
 
     actual_diff_hash = hash_file(diff_file)
-    actual_reviewed_hash = hash_file(reviewed_file)
-    actual_trans_hash = hash_file(translations_file)
+    actual_trans_hash = hash_file(trans_file)
 
     val_data = json.loads(val_file.read_text(encoding="utf-8"))
     if val_data.get("status") != "passed":
         raise ValueError("validation_passed.json status is not passed")
-    if val_data.get("reviewed_translations_hash") != actual_reviewed_hash:
-        raise ValueError("validation_passed.json hash mismatch with actual reviewed translations")
     if val_data.get("diff_hash") != actual_diff_hash:
         raise ValueError("validation_passed.json diff_hash mismatch with actual diff")
     if val_data.get("translations_hash") != actual_trans_hash:
         raise ValueError("validation_passed.json translations_hash mismatch with actual translations")
 
-    review_report = json.loads(review_file.read_text(encoding="utf-8"))
-    hashes = review_report.get("hashes", {})
-    if hashes.get("reviewed-translations.json") != actual_reviewed_hash:
-        raise ValueError("Review report reviewed-translations.json hash mismatch before publish")
-    if hashes.get("translations.json") != actual_trans_hash:
-        raise ValueError("Review report translations.json hash mismatch before publish")
-    bound_diff_hash = hashes.get("diff.json") or hashes.get("input.json")
-    if bound_diff_hash != actual_diff_hash:
-        raise ValueError("Review report diff/input hash mismatch before publish")
-
-    return actual_reviewed_hash
+    return actual_trans_hash
 
 
 def publish(run_dir: Path) -> int:

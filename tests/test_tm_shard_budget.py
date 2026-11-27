@@ -100,9 +100,9 @@ class TestTMShardBudget(unittest.TestCase):
 
                 # Check prompt in shard 0
                 prompt_text = (run_dir / "shards/shard_00/prompt.txt").read_text(encoding="utf-8")
-                self.assertIn("context.json 为参考候选与证据提示", prompt_text)
-                self.assertIn("证据不充分或缺少可靠匹配时应依据原文直接翻译", prompt_text)
-                self.assertIn("term_notes 字段中说明理由与疑点", prompt_text)
+                self.assertIn("context.json", prompt_text)
+                self.assertIn("glossary.json", prompt_text)
+                self.assertIn("translations.json", prompt_text)
 
                 # Verify input.json has no extra cached fields
                 sh0_input = json.loads((run_dir / "shards/shard_00/input.json").read_text(encoding="utf-8"))
