@@ -12,9 +12,9 @@
     "size": 18286207
   },
   "updater": {
-    "url": "https://limbus-cdn.deadfish.win/updater/ecbdf2ef84a5/LimbusUpdater.zip?v=ecbdf2ef84a5",
-    "sha256": "ecbdf2ef84a5b5b86f7b19659fb8fbf28ea1ff7743c762126e3b482fdf6e4bb8",
-    "size": 8206
+    "url": "https://limbus-cdn.deadfish.win/updater/f155c4f16121/LimbusUpdater.zip?v=f155c4f16121",
+    "sha256": "f155c4f16121b865a401bf98db6f44d74e0ef0aa2ec1e823fd866e7eefc1cb9c",
+    "size": 14769
   },
-  "notes": "\u793e\u533a\u8865\u8bd1\u6d4b\u8bd5\u7248\uff1b\u5c1a\u672a\u5b8c\u6210 Windows \u6e38\u620f\u5185\u9a8c\u8bc1"
+  "notes": "社区补译；当前版本已由用户完成 Windows 游戏内实测，运行正常"
 }

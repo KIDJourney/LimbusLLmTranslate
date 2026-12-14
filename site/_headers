@@ -1,0 +1,27 @@
+# Headers for Cloudflare Workers Static Assets
+# Rules applied in top-to-bottom order
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/
+  Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=60
+
+/index.html
+  Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=60
+
+/latest.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: public, max-age=60, s-maxage=60, stale-while-revalidate=30
+  CDN-Cache-Control: public, max-age=60, stale-while-revalidate=30
+
+/assets/*
+  Cache-Control: public, max-age=3600, s-maxage=3600, stale-while-revalidate=600
+
+/*.css
+  Cache-Control: public, max-age=86400, s-maxage=86400
+
+/*.js
+  Cache-Control: public, max-age=86400, s-maxage=86400

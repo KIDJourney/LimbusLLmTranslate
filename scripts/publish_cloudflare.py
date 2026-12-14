@@ -189,6 +189,8 @@ def create_updater_zip(output_path: Path) -> tuple[str, int]:
     print(f"Creating updater zip at {output_path}...")
     files_to_include = [
         (ROOT / "scripts/Update-LimbusTranslation.bat", "Update-LimbusTranslation.bat"),
+        (ROOT / "scripts/LimbusUpdater.vbs", "LimbusUpdater.vbs"),
+        (ROOT / "scripts/LimbusUpdater.GUI.ps1", "LimbusUpdater.GUI.ps1"),
         (ROOT / "scripts/Update-LimbusTranslation.ps1", "Update-LimbusTranslation.ps1"),
         (ROOT / "scripts/Install-LimbusTranslation.ps1", "Install-LimbusTranslation.ps1"),
         (ROOT / "README_Updater.md", "README_Updater.md"),
@@ -200,7 +202,7 @@ def create_updater_zip(output_path: Path) -> tuple[str, int]:
                 raise FileNotFoundError(f"Missing required file for updater: {file_path}")
 
             if file_path.name.endswith(".ps1"):
-                content = file_path.read_text(encoding="utf-8")
+                content = file_path.read_text(encoding="utf-8-sig")
                 with zf.open(arcname, "w") as f_zip:
                     f_zip.write(b"\xef\xbb\xbf")
                     f_zip.write(content.encode("utf-8"))

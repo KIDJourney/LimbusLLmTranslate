@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const valRawVersion = document.getElementById('val-raw-version');
     const valVersion = document.getElementById('val-version');
     const valNotes = document.getElementById('val-notes');
+    const valValidation = document.getElementById('val-validation');
 
     // Fetch latest.json (production version)
     // We try to load the actual latest.json. If it fails, we assume not published yet.
@@ -69,6 +70,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (data.notes) {
                 valNotes.textContent = data.notes;
+                if (valValidation) {
+                    valValidation.textContent = data.notes;
+                }
             }
 
             // Enable download buttons if URLs are provided
@@ -96,6 +100,9 @@ document.addEventListener('DOMContentLoaded', () => {
             valRawVersion.textContent = '暂未发布';
             valVersion.textContent = '暂未发布';
             valNotes.textContent = '等待正式上线...';
+            if (valValidation) {
+                valValidation.textContent = '等待正式上线...';
+            }
 
             btnUpdater.disabled = true;
             btnUpdater.innerHTML = '<span class="icon">↓</span> 暂未发布';
